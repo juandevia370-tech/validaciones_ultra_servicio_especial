@@ -62,9 +62,10 @@ CREATE TABLE IF NOT EXISTS servicios (
     id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     cliente_id INT UNSIGNED NOT NULL,
     pasajero_id INT UNSIGNED NOT NULL,
-    conductor_id INT UNSIGNED NOT NULL,
-    vehiculo_id INT UNSIGNED NOT NULL,
+    conductor_id INT UNSIGNED NULL,
+    vehiculo_id INT UNSIGNED NULL,
     destino_id INT UNSIGNED NOT NULL,
+    tipo_servicio VARCHAR(30) NOT NULL DEFAULT 'Ida',
     telefono_contacto VARCHAR(20) NULL,
     ciudad_origen VARCHAR(100) NULL,
     direccion_origen VARCHAR(150) NULL,
@@ -75,9 +76,11 @@ CREATE TABLE IF NOT EXISTS servicios (
     hora_llegada TIME NULL,
     ticket VARCHAR(30) NULL,
     flete DECIMAL(12, 2) NULL,
-    estado VARCHAR(50) NOT NULL,
+    estado VARCHAR(50) NOT NULL DEFAULT 'Pendiente',
     observaciones TEXT NULL,
     PRIMARY KEY (id),
+    CONSTRAINT chk_servicios_estado CHECK (estado IN ('Pendiente', 'Asignado', 'Confirmado', 'Finalizado', 'Cancelado')),
+    CONSTRAINT chk_servicios_tipo CHECK (tipo_servicio IN ('Ida', 'Vuelta', 'Entrada al aeropuerto', 'Salida del aeropuerto', 'Disponibilidad')),
     KEY idx_servicios_cliente_id (cliente_id),
     KEY idx_servicios_pasajero_id (pasajero_id),
     KEY idx_servicios_conductor_id (conductor_id),
@@ -98,4 +101,31 @@ CREATE TABLE IF NOT EXISTS servicios (
     CONSTRAINT fk_servicios_destino
         FOREIGN KEY (destino_id) REFERENCES destinos (id)
         ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS servicio_paradas (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    servicio_id INT UNSIGNED NOT NULL,
+    orden SMALLINT NOT NULL DEFAULT 1,
+    ciudad VARCHAR(100) NULL,
+    direccion VARCHAR(150) NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_paradas_servicio (servicio_id),
+    CONSTRAINT fk_parada_servicio
+        FOREIGN KEY (servicio_id) REFERENCES servicios (id)
+        ON UPDATE RESTRICT ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS servicio_novedades (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    servicio_id INT UNSIGNED NOT NULL,
+    reportado_por VARCHAR(100) NOT NULL,
+    descripcion TEXT NOT NULL,
+    registrado_por VARCHAR(254) NULL,
+    creado_en DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_novedades_servicio (servicio_id),
+    CONSTRAINT fk_novedad_servicio
+        FOREIGN KEY (servicio_id) REFERENCES servicios (id)
+        ON UPDATE RESTRICT ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

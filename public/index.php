@@ -332,7 +332,7 @@ switch ($uri) {
                     'ruta' => 'servicio',
                     'clave' => 'servicios',
                     'registros' => $servicios,
-                    'columnas' => ['ID' => 'id', 'Cliente' => 'cliente', 'Nombre' => 'pasajero', 'Teléfono' => 'telefono', 'Ciudad de origen' => 'ciudad_origen', 'Dirección de origen' => 'direccion_origen_legible', 'Ciudad de destino' => 'ciudad_destino', 'Dirección de destino' => 'direccion_destino_legible', 'Fecha' => 'fecha_servicio', 'Hora de salida' => 'hora_salida', 'Hora de llegada' => 'hora_llegada_legible', 'Ticket' => 'ticket', 'Flete' => 'flete_legible', 'Conductor' => 'conductor', 'Tipo de vehículo' => 'tipo_capacidad', 'Placa' => 'placa', 'Estado' => 'estado', 'Observaciones' => 'observaciones_corta'],
+                    'columnas' => ['ID' => 'id', 'Cliente' => 'cliente', 'Nombre' => 'pasajero', 'Teléfono' => 'telefono', 'Ciudad de origen' => 'ciudad_origen', 'Dirección de origen' => 'direccion_origen_legible', 'Ciudad de destino' => 'ciudad_destino', 'Dirección de destino' => 'direccion_destino_legible', 'Paradas' => 'paradas_legible', 'Tipo de servicio' => 'tipo_servicio', 'Fecha' => 'fecha_servicio', 'Hora de salida' => 'hora_salida', 'Hora de llegada' => 'hora_llegada_legible', 'Ticket' => 'ticket_legible', 'Flete' => 'flete_legible', 'Conductor' => 'conductor_legible', 'Tipo de vehículo' => 'tipo_capacidad', 'Placa' => 'placa_legible', 'Estado' => 'estado', 'Observaciones' => 'observaciones_corta'],
                 ],
                 [
                     'titulo' => 'Destinos',
@@ -447,6 +447,22 @@ switch ($uri) {
         (new ServicioController($conexion))->editar();
         exit;
 
+    case '/servicio/ver':
+        if ($method !== 'GET') {
+            http_response_code(405);
+            exit('Método no permitido.');
+        }
+        (new ServicioController($conexion))->ver();
+        exit;
+
+    case '/servicio/novedad':
+        if ($method !== 'POST') {
+            http_response_code(405);
+            exit('Método no permitido.');
+        }
+        (new ServicioController($conexion))->agregarNovedad();
+        exit;
+
     case '/servicio/actualizar':
         if ($method !== 'POST') {
             http_response_code(405);
@@ -552,5 +568,10 @@ if ($method === 'GET') {
 }
 
 $ok = $controlador->guardar();
+if ($controladorClase === ServicioController::class && is_int($ok)) {
+    // El servicio nuevo abre su detalle para enviar la confirmación al conductor.
+    header('Location: ' . app_url('/servicio/ver?id=' . $ok . '&msg=creado'));
+    exit;
+}
 header('Location: ' . app_url('/?msg=' . ($ok ? 'creado' : 'error')));
 exit;

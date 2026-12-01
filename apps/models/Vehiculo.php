@@ -2,14 +2,16 @@
 
 class Vehiculo
 {
-    public const TIPOS = ['Automóvil', 'Camioneta', 'Van', 'Buseta', 'Microbús', 'Bus'];
+    // Tipos de vehículo de la empresa. La Van se registra con su capacidad (11, 15, 17 o 19).
+    public const TIPOS = ['Automóvil', 'Camioneta', 'Campero', 'Minivan', 'Van', 'Microbús', 'Bus'];
 
     // Capacidades habituales (pasajeros) que se sugieren al registrar un vehículo.
     public const CAPACIDADES_SUGERIDAS = [
         'Automóvil' => [4],
         'Camioneta' => [4, 5, 7],
+        'Campero' => [4, 5],
+        'Minivan' => [6, 7, 8],
         'Van' => [11, 15, 17, 19],
-        'Buseta' => [19, 22, 25],
         'Microbús' => [19, 24, 28],
         'Bus' => [30, 40, 45],
     ];

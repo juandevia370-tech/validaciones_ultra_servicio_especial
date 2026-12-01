@@ -118,16 +118,27 @@ $emailUsuario = $authUser['email'] ?? 'Usuario autenticado';
                                         <?php foreach ($tabla['registros'] as $registro): ?>
                                             <tr>
                                                 <?php foreach ($tabla['columnas'] as $campo): ?>
-                                                    <td class="<?= $campo === 'id' ? 'record-id' : '' ?>"><?= $escape($registro[$campo] ?? '') ?></td>
+                                                    <?php if ($campo === 'estado' && $tabla['clave'] === 'servicios'): ?>
+                                                        <td><span class="estado-badge estado-<?= $escape(strtolower((string) ($registro['estado'] ?? ''))) ?>"><?= $escape($registro['estado'] ?? '') ?></span></td>
+                                                    <?php else: ?>
+                                                        <td class="<?= $campo === 'id' ? 'record-id' : '' ?>"><?= $escape($registro[$campo] ?? '') ?></td>
+                                                    <?php endif; ?>
                                                 <?php endforeach; ?>
                                                 <td>
                                                     <div class="row-actions">
+                                                        <?php if ($tabla['clave'] === 'servicios'): ?>
+                                                            <a class="button button-primary" href="<?= $escape(app_url('/servicio/ver?id=' . (int) $registro['id'])) ?>">Ver</a>
+                                                        <?php endif; ?>
+                                                        <?php if (!empty($registro['bloqueado'])): ?>
+                                                            <span class="row-locked" title="Servicio finalizado: no se puede modificar">Bloqueado</span>
+                                                        <?php else: ?>
                                                         <a class="button" href="<?= $escape(app_url('/' . $tabla['ruta'] . '/editar?id=' . (int) $registro['id'])) ?>">Editar</a>
                                                         <form class="delete-form" method="post" action="<?= $escape(app_url('/' . $tabla['ruta'] . '/eliminar')) ?>" data-confirm="¿Confirmas que quieres eliminar este registro?">
                                                             <?= csrf_field() ?>
                                                             <input type="hidden" name="id" value="<?= (int) $registro['id'] ?>">
                                                             <button class="delete-button" type="submit">Eliminar</button>
                                                         </form>
+                                                        <?php endif; ?>
                                                     </div>
                                                 </td>
                                             </tr>

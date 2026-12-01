@@ -31,7 +31,9 @@ $tablas = [
     'destinos' => ['id', 'ciudad_origen', 'direccion_origen', 'ciudad_destino', 'direccion_destino', 'tarifa'],
     'pasajeros' => ['id', 'nombre', 'documento', 'telefono', 'cliente_id'],
     'vehiculos' => ['id', 'placa', 'tipo', 'marca', 'modelo', 'capacidad', 'conductor_id'],
-    'servicios' => ['id', 'cliente_id', 'pasajero_id', 'conductor_id', 'vehiculo_id', 'destino_id', 'telefono_contacto', 'ciudad_origen', 'direccion_origen', 'ciudad_destino', 'direccion_destino', 'fecha_servicio', 'hora_servicio', 'hora_llegada', 'ticket', 'flete', 'estado', 'observaciones'],
+    'servicios' => ['id', 'cliente_id', 'pasajero_id', 'conductor_id', 'vehiculo_id', 'destino_id', 'tipo_servicio', 'telefono_contacto', 'ciudad_origen', 'direccion_origen', 'ciudad_destino', 'direccion_destino', 'fecha_servicio', 'hora_servicio', 'hora_llegada', 'ticket', 'flete', 'estado', 'observaciones'],
+    'servicio_paradas' => ['id', 'servicio_id', 'orden', 'ciudad', 'direccion'],
+    'servicio_novedades' => ['id', 'servicio_id', 'reportado_por', 'descripcion', 'registrado_por', 'creado_en'],
 ];
 
 $literal = static function ($valor) {
@@ -83,11 +85,13 @@ $salida[] = "SELECT 'clientes' AS tabla, COUNT(*) AS registros FROM transporte.c
     . " UNION ALL SELECT 'pasajeros', COUNT(*) FROM transporte.pasajeros"
     . " UNION ALL SELECT 'vehiculos', COUNT(*) FROM transporte.vehiculos"
     . " UNION ALL SELECT 'servicios', COUNT(*) FROM transporte.servicios"
+    . " UNION ALL SELECT 'servicio_paradas', COUNT(*) FROM transporte.servicio_paradas"
+    . " UNION ALL SELECT 'servicio_novedades', COUNT(*) FROM transporte.servicio_novedades"
     . " UNION ALL SELECT 'servicios con todas sus relaciones', COUNT(*) FROM transporte.servicios s"
     . ' JOIN transporte.clientes c ON c.id = s.cliente_id'
     . ' JOIN transporte.pasajeros p ON p.id = s.pasajero_id'
-    . ' JOIN transporte.conductores d ON d.id = s.conductor_id'
-    . ' JOIN transporte.vehiculos v ON v.id = s.vehiculo_id'
+    . ' LEFT JOIN transporte.conductores d ON d.id = s.conductor_id'
+    . ' LEFT JOIN transporte.vehiculos v ON v.id = s.vehiculo_id'
     . ' JOIN transporte.destinos t ON t.id = s.destino_id;';
 $salida[] = '';
 

@@ -2,7 +2,7 @@
 <main class="crud-page">
 <h2>Formulario de servicio</h2>
 
-<form class="crud-form" method="post">
+<form class="crud-form" method="post" data-servicio>
     <?= csrf_field() ?>
     <input type="hidden" name="entidad" value="servicio">
 

@@ -21,6 +21,10 @@ uksort($tiposCapacidad, static function ($a, $b) {
     return [array_search($ta, Vehiculo::TIPOS, true), (int) $ca] <=> [array_search($tb, Vehiculo::TIPOS, true), (int) $cb];
 });
 $tipoActual = isset($s['tipo_vehiculo']) ? $s['tipo_vehiculo'] . '|' . (int) ($s['capacidad_vehiculo'] ?? 0) : '';
+$estadoActual = $s['estado'] ?? 'Pendiente';
+$tipoServicioActual = $s['tipo_servicio'] ?? 'Ida';
+// Paradas adicionales: las guardadas al editar o las enviadas en el formulario.
+$listaParadas = isset($paradas) && is_array($paradas) ? $paradas : [];
 ?>
 <fieldset class="form-section">
     <legend>Cliente y pasajero</legend>
@@ -88,11 +92,47 @@ $tipoActual = isset($s['tipo_vehiculo']) ? $s['tipo_vehiculo'] . '|' . (int) ($s
             <input type="text" id="direccion_destino" name="direccion_destino" maxlength="150" value="<?= $h($s['direccion_destino'] ?? '') ?>" required>
         </div>
     </div>
+
+    <div class="paradas" id="paradas" data-max="<?= (int) Servicio::MAX_PARADAS ?>">
+        <div class="paradas-encabezado">
+            <strong>Paradas adicionales</strong>
+            <button type="button" class="button-quiet" id="agregar_parada">+ Agregar parada</button>
+        </div>
+        <p class="form-hint">Recogidas o dejadas intermedias dentro del mismo servicio, en orden.</p>
+        <ol class="paradas-lista" id="paradas_lista">
+            <?php foreach ($listaParadas as $parada): ?>
+                <li class="parada-fila">
+                    <input type="text" name="parada_ciudad[]" maxlength="100" value="<?= $h($parada['ciudad'] ?? '') ?>" placeholder="Ciudad" aria-label="Ciudad de la parada">
+                    <input type="text" name="parada_direccion[]" maxlength="150" value="<?= $h($parada['direccion'] ?? '') ?>" placeholder="Dirección de la parada" aria-label="Dirección de la parada">
+                    <button type="button" class="delete-button" data-quitar-parada>Quitar</button>
+                </li>
+            <?php endforeach; ?>
+        </ol>
+        <template id="plantilla_parada">
+            <li class="parada-fila">
+                <input type="text" name="parada_ciudad[]" maxlength="100" placeholder="Ciudad" aria-label="Ciudad de la parada">
+                <input type="text" name="parada_direccion[]" maxlength="150" placeholder="Dirección de la parada" aria-label="Dirección de la parada">
+                <button type="button" class="delete-button" data-quitar-parada>Quitar</button>
+            </li>
+        </template>
+    </div>
 </fieldset>
 
 <fieldset class="form-section">
     <legend>Servicio</legend>
     <div class="form-grid">
+        <div class="form-pair">
+            <label for="tipo_servicio">Tipo de servicio</label>
+            <select id="tipo_servicio" name="tipo_servicio" required>
+                <?php foreach (Servicio::TIPOS_SERVICIO as $tipoServicio): ?>
+                    <option value="<?= $h($tipoServicio) ?>" <?= $tipoServicio === $tipoServicioActual ? 'selected' : '' ?>><?= $h($tipoServicio) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="form-pair">
+            <span class="form-label">Ticket</span>
+            <span class="ticket-automatico"><?= !empty($s['ticket']) ? $h($s['ticket']) : 'Se genera automáticamente al guardar' ?></span>
+        </div>
         <div class="form-pair">
             <label for="fecha_servicio">Fecha del servicio</label>
             <input type="date" id="fecha_servicio" name="fecha_servicio" value="<?= $h($s['fecha_servicio'] ?? '') ?>" required>
@@ -106,10 +146,6 @@ $tipoActual = isset($s['tipo_vehiculo']) ? $s['tipo_vehiculo'] . '|' . (int) ($s
             <input type="time" id="hora_llegada" name="hora_llegada" value="<?= $h(!empty($s['hora_llegada']) ? substr((string) $s['hora_llegada'], 0, 5) : '') ?>" required>
         </div>
         <div class="form-pair">
-            <label for="ticket">Ticket</label>
-            <input type="text" id="ticket" name="ticket" maxlength="30" value="<?= $h($s['ticket'] ?? '') ?>" placeholder="Número de ticket (opcional)">
-        </div>
-        <div class="form-pair">
             <label for="flete">Flete</label>
             <input type="number" id="flete" name="flete" min="0" step="0.01" value="<?= $h($s['flete'] ?? '') ?>" placeholder="Valor del servicio" required>
         </div>
@@ -121,8 +157,8 @@ $tipoActual = isset($s['tipo_vehiculo']) ? $s['tipo_vehiculo'] . '|' . (int) ($s
     <div class="form-grid">
         <div class="form-pair">
             <label for="conductor_id">Conductor</label>
-            <select id="conductor_id" name="conductor_id" required>
-                <option value="">Selecciona un conductor</option>
+            <select id="conductor_id" name="conductor_id" data-asignacion>
+                <option value="">Sin asignar</option>
                 <?php foreach ($conductores as $conductor): ?>
                     <option value="<?= (int) $conductor['id'] ?>" <?= $sel($conductor['id'], $s['conductor_id'] ?? 0) ?>><?= $h($conductor['nombre']) ?></option>
                 <?php endforeach; ?>
@@ -140,14 +176,19 @@ $tipoActual = isset($s['tipo_vehiculo']) ? $s['tipo_vehiculo'] . '|' . (int) ($s
     </div>
 
     <label for="estado">Estado</label>
-    <input type="text" id="estado" name="estado" maxlength="30" value="<?= $h($s['estado'] ?? '') ?>" placeholder="Estado del servicio" required>
+    <select id="estado" name="estado" required>
+        <?php foreach (Servicio::ESTADOS as $estado): ?>
+            <option value="<?= $h($estado) ?>" <?= $estado === $estadoActual ? 'selected' : '' ?>><?= $h($estado) ?></option>
+        <?php endforeach; ?>
+    </select>
+    <p class="form-hint">Pendiente y Cancelado pueden quedar sin conductor ni placa. Un servicio <strong>Finalizado</strong> queda bloqueado y ya no se puede editar.</p>
 </fieldset>
 
 <fieldset class="form-section">
     <legend>Placa</legend>
     <label for="vehiculo_id">Placa del vehículo</label>
-    <select id="vehiculo_id" name="vehiculo_id" required>
-        <option value="">Selecciona la placa</option>
+    <select id="vehiculo_id" name="vehiculo_id" data-asignacion>
+        <option value="">Sin asignar</option>
         <?php foreach ($vehiculos as $vehiculo): ?>
             <option value="<?= (int) $vehiculo['id'] ?>" data-tipo="<?= $h(($vehiculo['tipo'] ?? '') . '|' . (int) ($vehiculo['capacidad'] ?? 0)) ?>" <?= $sel($vehiculo['id'], $s['vehiculo_id'] ?? 0) ?>><?= $h($vehiculo['placa']) ?> · <?= $h(Vehiculo::etiquetaTipo($vehiculo['tipo'] ?? '', $vehiculo['capacidad'] ?? 0)) ?></option>
         <?php endforeach; ?>

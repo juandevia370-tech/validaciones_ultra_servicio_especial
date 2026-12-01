@@ -4,6 +4,15 @@ require_once __DIR__ . '/Vehiculo.php';
 
 class Servicio
 {
+    public const ESTADOS = ['Pendiente', 'Asignado', 'Confirmado', 'Finalizado', 'Cancelado'];
+    // Estados en los que el servicio puede quedar sin conductor ni placa.
+    public const ESTADOS_SIN_ASIGNACION = ['Pendiente', 'Cancelado'];
+    public const TIPOS_SERVICIO = ['Ida', 'Vuelta', 'Entrada al aeropuerto', 'Salida del aeropuerto', 'Disponibilidad'];
+    // Quién puede reportar una novedad del servicio.
+    public const REPORTANTES = ['Conductor', 'Pasajero', 'Cliente', 'Operación', 'Otro'];
+    public const MAX_PARADAS = 10;
+    public const MENSAJE_BLOQUEADO = 'Este servicio está finalizado y ya no se puede modificar.';
+
     private $conexion;
 
     private $nombre;
@@ -104,6 +113,27 @@ class Servicio
         return $this->duracionMinutos;
     }
 
+    private function esPostgres()
+    {
+        return $this->conexion->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql';
+    }
+
+    /**
+     * Valida un ID opcional: devuelve null si viene vacío.
+     */
+    private static function idOpcional($valor, $nombre)
+    {
+        if ($valor === null || trim((string) $valor) === '') {
+            return null;
+        }
+        $id = filter_var($valor, FILTER_VALIDATE_INT);
+        if ($id === false || $id < 1) {
+            throw new InvalidArgumentException('Selecciona un ' . $nombre . ' válido.');
+        }
+
+        return $id;
+    }
+
     /**
      * Valida y normaliza los datos de un servicio (campos de la confirmación
      * que se envía al conductor). Lanza InvalidArgumentException con un
@@ -112,19 +142,43 @@ class Servicio
     private function validarDatos(array $datos)
     {
         $parametros = [];
-        $ids = [
+
+        $estado = trim((string) ($datos['estado'] ?? ''));
+        if (!in_array($estado, self::ESTADOS, true)) {
+            throw new InvalidArgumentException('Selecciona un estado válido.');
+        }
+        $parametros[':estado'] = $estado;
+
+        $tipoServicio = trim((string) ($datos['tipo_servicio'] ?? ''));
+        if (!in_array($tipoServicio, self::TIPOS_SERVICIO, true)) {
+            throw new InvalidArgumentException('Selecciona el tipo de servicio.');
+        }
+        $parametros[':tipo_servicio'] = $tipoServicio;
+
+        $obligatorios = [
             'cliente_id' => 'cliente',
             'pasajero_id' => 'pasajero',
-            'conductor_id' => 'conductor',
-            'vehiculo_id' => 'vehículo',
             'destino_id' => 'ruta',
         ];
-        foreach ($ids as $campo => $nombre) {
-            $valor = filter_var($datos[$campo] ?? null, FILTER_VALIDATE_INT);
-            if ($valor === false || $valor < 1) {
+        foreach ($obligatorios as $campo => $nombre) {
+            $valor = self::idOpcional($datos[$campo] ?? null, $nombre);
+            if ($valor === null) {
                 throw new InvalidArgumentException('Selecciona un ' . $nombre . ' válido.');
             }
             $parametros[':' . $campo] = $valor;
+        }
+
+        // Conductor y placa pueden quedar sin asignar mientras el servicio está
+        // Pendiente o Cancelado; en los demás estados son obligatorios.
+        $parametros[':conductor_id'] = self::idOpcional($datos['conductor_id'] ?? null, 'conductor');
+        $parametros[':vehiculo_id'] = self::idOpcional($datos['vehiculo_id'] ?? null, 'vehículo');
+        if (!in_array($estado, self::ESTADOS_SIN_ASIGNACION, true)) {
+            if ($parametros[':conductor_id'] === null) {
+                throw new InvalidArgumentException('Para dejar el servicio en "' . $estado . '" asigna un conductor.');
+            }
+            if ($parametros[':vehiculo_id'] === null) {
+                throw new InvalidArgumentException('Para dejar el servicio en "' . $estado . '" asigna una placa.');
+            }
         }
 
         $textos = [
@@ -133,8 +187,6 @@ class Servicio
             'direccion_origen' => ['Dirección de origen', 150, true],
             'ciudad_destino' => ['Ciudad de destino', 100, true],
             'direccion_destino' => ['Dirección de destino', 150, true],
-            'ticket' => ['Ticket', 30, false],
-            'estado' => ['Estado', 30, true],
             'observaciones' => ['Observaciones', 1000, false],
         ];
         foreach ($textos as $campo => [$etiqueta, $maximo, $obligatorio]) {
@@ -176,49 +228,168 @@ class Servicio
         return $parametros;
     }
 
-    public function guardar($datos)
+    /**
+     * Valida las paradas adicionales: lista de ['ciudad' => ..., 'direccion' => ...].
+     * Las filas vacías se ignoran.
+     */
+    private function validarParadas(array $paradas)
+    {
+        $validas = [];
+        foreach ($paradas as $parada) {
+            $ciudad = trim((string) ($parada['ciudad'] ?? ''));
+            $direccion = trim((string) ($parada['direccion'] ?? ''));
+            if ($ciudad === '' && $direccion === '') {
+                continue;
+            }
+            $numero = count($validas) + 1;
+            if ($direccion === '') {
+                throw new InvalidArgumentException('Completa la dirección de la parada ' . $numero . '.');
+            }
+            if (mb_strlen($ciudad) > 100 || mb_strlen($direccion) > 150) {
+                throw new InvalidArgumentException('La parada ' . $numero . ' es demasiado larga.');
+            }
+            $validas[] = ['ciudad' => $ciudad !== '' ? $ciudad : null, 'direccion' => $direccion];
+        }
+        if (count($validas) > self::MAX_PARADAS) {
+            throw new InvalidArgumentException('Se admiten máximo ' . self::MAX_PARADAS . ' paradas por servicio.');
+        }
+
+        return $validas;
+    }
+
+    private function guardarParadas($servicioId, array $paradas)
+    {
+        $consulta = $this->conexion->prepare(
+            'INSERT INTO servicio_paradas (servicio_id, orden, ciudad, direccion)
+             VALUES (:servicio_id, :orden, :ciudad, :direccion)'
+        );
+        foreach ($paradas as $indice => $parada) {
+            $consulta->execute([
+                ':servicio_id' => (int) $servicioId,
+                ':orden' => $indice + 1,
+                ':ciudad' => $parada['ciudad'],
+                ':direccion' => $parada['direccion'],
+            ]);
+        }
+    }
+
+    /**
+     * Estado actual del servicio, bloqueando la fila hasta el fin de la transacción.
+     */
+    private function estadoActualParaModificar($id)
+    {
+        $consulta = $this->conexion->prepare('SELECT estado FROM servicios WHERE id = :id FOR UPDATE');
+        $consulta->execute([':id' => (int) $id]);
+        $estado = $consulta->fetchColumn();
+
+        return $estado === false ? null : (string) $estado;
+    }
+
+    private function deshacer()
+    {
+        if ($this->conexion->inTransaction()) {
+            $this->conexion->rollBack();
+        }
+    }
+
+    /**
+     * Crea el servicio con su ticket automático y sus paradas.
+     * Devuelve el ID del servicio creado o false si no se pudo guardar.
+     */
+    public function guardar($datos, array $paradas = [])
     {
         $parametros = $this->validarDatos($datos);
+        $paradas = $this->validarParadas($paradas);
 
         try {
+            $this->conexion->beginTransaction();
+
             $sql = 'INSERT INTO servicios
-                        (cliente_id, pasajero_id, conductor_id, vehiculo_id, destino_id,
+                        (cliente_id, pasajero_id, conductor_id, vehiculo_id, destino_id, tipo_servicio,
                          telefono_contacto, ciudad_origen, direccion_origen, ciudad_destino,
-                         direccion_destino, fecha_servicio, hora_servicio, hora_llegada, ticket, flete,
+                         direccion_destino, fecha_servicio, hora_servicio, hora_llegada, flete,
                          estado, observaciones)
                     VALUES
-                        (:cliente_id, :pasajero_id, :conductor_id, :vehiculo_id, :destino_id,
+                        (:cliente_id, :pasajero_id, :conductor_id, :vehiculo_id, :destino_id, :tipo_servicio,
                          :telefono_contacto, :ciudad_origen, :direccion_origen, :ciudad_destino,
-                         :direccion_destino, :fecha_servicio, :hora_servicio, :hora_llegada, :ticket, :flete,
+                         :direccion_destino, :fecha_servicio, :hora_servicio, :hora_llegada, :flete,
                          :estado, :observaciones)';
+            if ($this->esPostgres()) {
+                $consulta = $this->conexion->prepare($sql . ' RETURNING id');
+                $consulta->execute($parametros);
+                $id = (int) $consulta->fetchColumn();
+            } else {
+                $this->conexion->prepare($sql)->execute($parametros);
+                $id = (int) $this->conexion->lastInsertId();
+            }
+            if ($id < 1) {
+                throw new PDOException('No se obtuvo el ID del servicio creado.');
+            }
 
-            return $this->conexion->prepare($sql)->execute($parametros);
+            // Ticket automático: ULT-AAAA-NNNNN (año del servicio y número consecutivo).
+            $this->conexion->prepare('UPDATE servicios SET ticket = :ticket WHERE id = :id')->execute([
+                ':ticket' => self::generarTicket($parametros[':fecha_servicio'], $id),
+                ':id' => $id,
+            ]);
+            $this->guardarParadas($id, $paradas);
+
+            $this->conexion->commit();
+
+            return $id;
         } catch (PDOException $e) {
+            $this->deshacer();
             error_log('Error al guardar el servicio: ' . $e->getMessage());
             return false;
         }
     }
 
-    public function actualizar($id, $datos)
+    public static function generarTicket($fecha, $id)
+    {
+        return sprintf('ULT-%s-%05d', substr((string) $fecha, 0, 4), (int) $id);
+    }
+
+    public function actualizar($id, $datos, array $paradas = [])
     {
         $parametros = $this->validarDatos($datos);
+        $paradas = $this->validarParadas($paradas);
         $parametros[':id'] = (int) $id;
 
         try {
+            $this->conexion->beginTransaction();
+
+            $estadoActual = $this->estadoActualParaModificar($id);
+            if ($estadoActual === null) {
+                $this->deshacer();
+                return false;
+            }
+            if ($estadoActual === 'Finalizado') {
+                $this->deshacer();
+                throw new InvalidArgumentException(self::MENSAJE_BLOQUEADO);
+            }
+
             $sql = 'UPDATE servicios
                     SET cliente_id = :cliente_id, pasajero_id = :pasajero_id,
                         conductor_id = :conductor_id, vehiculo_id = :vehiculo_id,
-                        destino_id = :destino_id, telefono_contacto = :telefono_contacto,
+                        destino_id = :destino_id, tipo_servicio = :tipo_servicio,
+                        telefono_contacto = :telefono_contacto,
                         ciudad_origen = :ciudad_origen, direccion_origen = :direccion_origen,
                         ciudad_destino = :ciudad_destino, direccion_destino = :direccion_destino,
                         fecha_servicio = :fecha_servicio, hora_servicio = :hora_servicio,
                         hora_llegada = :hora_llegada,
-                        ticket = :ticket, flete = :flete, estado = :estado,
+                        flete = :flete, estado = :estado,
                         observaciones = :observaciones
                     WHERE id = :id';
+            $this->conexion->prepare($sql)->execute($parametros);
 
-            return $this->conexion->prepare($sql)->execute($parametros);
+            $this->conexion->prepare('DELETE FROM servicio_paradas WHERE servicio_id = :id')
+                ->execute([':id' => (int) $id]);
+            $this->guardarParadas($id, $paradas);
+
+            $this->conexion->commit();
+
+            return true;
         } catch (PDOException $e) {
+            $this->deshacer();
             error_log('Error al actualizar el servicio: ' . $e->getMessage());
             return false;
         }
@@ -227,15 +398,123 @@ class Servicio
     public function eliminar($id)
     {
         try {
+            $this->conexion->beginTransaction();
+
+            $estadoActual = $this->estadoActualParaModificar($id);
+            if ($estadoActual === 'Finalizado') {
+                $this->deshacer();
+                throw new InvalidArgumentException('Este servicio está finalizado y no se puede eliminar.');
+            }
+
             $consulta = $this->conexion->prepare(
                 'DELETE FROM servicios WHERE id = :id'
             );
             $consulta->execute([':id' => (int) $id]);
+            $eliminado = $consulta->rowCount() > 0;
 
-            return $consulta->rowCount() > 0;
+            $this->conexion->commit();
+
+            return $eliminado;
         } catch (PDOException $e) {
+            $this->deshacer();
             error_log('Error al eliminar el servicio: ' . $e->getMessage());
             return false;
+        }
+    }
+
+    /**
+     * Registra una novedad del servicio con la fecha actual y quién la reporta.
+     */
+    public function agregarNovedad($servicioId, $reportadoPor, $descripcion, $registradoPor)
+    {
+        $reportadoPor = trim((string) $reportadoPor);
+        $descripcion = trim((string) $descripcion);
+        $registradoPor = mb_substr(trim((string) $registradoPor), 0, 254);
+        if (!in_array($reportadoPor, self::REPORTANTES, true)) {
+            throw new InvalidArgumentException('Indica quién reporta la novedad.');
+        }
+        if ($descripcion === '') {
+            throw new InvalidArgumentException('Escribe la novedad.');
+        }
+        if (mb_strlen($descripcion) > 1000) {
+            throw new InvalidArgumentException('La novedad admite máximo 1000 caracteres.');
+        }
+
+        try {
+            $this->conexion->beginTransaction();
+
+            $estadoActual = $this->estadoActualParaModificar($servicioId);
+            if ($estadoActual === null) {
+                $this->deshacer();
+                return false;
+            }
+            if ($estadoActual === 'Finalizado') {
+                $this->deshacer();
+                throw new InvalidArgumentException(self::MENSAJE_BLOQUEADO);
+            }
+
+            // La fecha se guarda en UTC y se muestra en hora de Colombia.
+            $ahora = gmdate('Y-m-d H:i:s') . ($this->esPostgres() ? '+00' : '');
+            $this->conexion->prepare(
+                'INSERT INTO servicio_novedades (servicio_id, reportado_por, descripcion, registrado_por, creado_en)
+                 VALUES (:servicio_id, :reportado_por, :descripcion, :registrado_por, :creado_en)'
+            )->execute([
+                ':servicio_id' => (int) $servicioId,
+                ':reportado_por' => $reportadoPor,
+                ':descripcion' => $descripcion,
+                ':registrado_por' => $registradoPor !== '' ? $registradoPor : null,
+                ':creado_en' => $ahora,
+            ]);
+
+            $this->conexion->commit();
+
+            return true;
+        } catch (PDOException $e) {
+            $this->deshacer();
+            error_log('Error al registrar la novedad: ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    public function obtenerParadas($servicioId)
+    {
+        try {
+            $consulta = $this->conexion->prepare(
+                'SELECT id, orden, ciudad, direccion FROM servicio_paradas
+                 WHERE servicio_id = :id ORDER BY orden, id'
+            );
+            $consulta->execute([':id' => (int) $servicioId]);
+
+            return $consulta->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException $e) {
+            error_log('Error al obtener las paradas: ' . $e->getMessage());
+            return [];
+        }
+    }
+
+    public function obtenerNovedades($servicioId)
+    {
+        try {
+            $consulta = $this->conexion->prepare(
+                'SELECT id, reportado_por, descripcion, registrado_por, creado_en FROM servicio_novedades
+                 WHERE servicio_id = :id ORDER BY creado_en DESC, id DESC'
+            );
+            $consulta->execute([':id' => (int) $servicioId]);
+
+            return array_map(static function ($novedad) {
+                try {
+                    $fecha = new DateTime((string) $novedad['creado_en'], new DateTimeZone('UTC'));
+                    $fecha->setTimezone(new DateTimeZone('America/Bogota'));
+                    $novedad['fecha_legible'] = $fecha->format('d/m/Y h:i a');
+                } catch (Exception $e) {
+                    $novedad['fecha_legible'] = (string) $novedad['creado_en'];
+                }
+
+                return $novedad;
+            }, $consulta->fetchAll(PDO::FETCH_ASSOC));
+        } catch (PDOException $e) {
+            error_log('Error al obtener las novedades: ' . $e->getMessage());
+            return [];
         }
     }
 
@@ -247,11 +526,13 @@ class Servicio
                     pasajeros.nombre AS pasajero,
                     pasajeros.telefono AS telefono_pasajero,
                     conductores.nombre AS conductor,
+                    conductores.telefono AS telefono_conductor,
                     vehiculos.tipo AS tipo_vehiculo,
                     vehiculos.capacidad AS capacidad_vehiculo,
                     vehiculos.placa AS placa,
                     CONCAT(destinos.ciudad_origen, ' - ', destinos.ciudad_destino) AS destino,
-                    destinos.tarifa
+                    destinos.tarifa,
+                    (SELECT COUNT(*) FROM servicio_paradas WHERE servicio_paradas.servicio_id = servicios.id) AS total_paradas
                 FROM servicios
                 LEFT JOIN clientes ON servicios.cliente_id = clientes.id
                 LEFT JOIN pasajeros ON servicios.pasajero_id = pasajeros.id
@@ -286,8 +567,96 @@ class Servicio
         $servicio['observaciones_corta'] = mb_strlen($observaciones) > 60
             ? mb_substr($observaciones, 0, 57) . '…'
             : ($observaciones !== '' ? $observaciones : '—');
+        $servicio['conductor_legible'] = trim((string) ($servicio['conductor'] ?? '')) !== '' ? $servicio['conductor'] : 'Sin asignar';
+        $servicio['placa_legible'] = trim((string) ($servicio['placa'] ?? '')) !== '' ? $servicio['placa'] : '—';
+        $servicio['ticket_legible'] = trim((string) ($servicio['ticket'] ?? '')) !== '' ? $servicio['ticket'] : '—';
+        $servicio['tipo_servicio'] = $servicio['tipo_servicio'] ?? 'Ida';
+        $totalParadas = (int) ($servicio['total_paradas'] ?? 0);
+        $servicio['paradas_legible'] = $totalParadas > 0 ? (string) $totalParadas : '—';
+        // Un servicio finalizado queda bloqueado (solo Gerencia podrá cambiarlo en la fase 2).
+        $servicio['bloqueado'] = ($servicio['estado'] ?? '') === 'Finalizado';
 
         return $servicio;
+    }
+
+    /**
+     * Mensaje de confirmación para el conductor, con el formato de la empresa.
+     */
+    public static function mensajeConfirmacion(array $servicio, array $paradas = [])
+    {
+        $valor = static function ($texto) {
+            $texto = trim((string) $texto);
+            return $texto !== '' && $texto !== '—' ? $texto : '';
+        };
+        $fecha = DateTime::createFromFormat('!Y-m-d', (string) ($servicio['fecha_servicio'] ?? ''));
+        $fechaHora = ($fecha ? $fecha->format('d/m/Y') : $valor($servicio['fecha_servicio'] ?? ''))
+            . ' - ' . $valor($servicio['hora_salida'] ?? '');
+        if ($valor($servicio['hora_llegada_legible'] ?? '') !== '') {
+            $fechaHora .= ' (llegada ' . $servicio['hora_llegada_legible'] . ')';
+        }
+
+        $lineas = [
+            'Servicio confirmado',
+            '-Cliente: ' . $valor($servicio['cliente'] ?? ''),
+            '-Nombre: ' . $valor($servicio['pasajero'] ?? ''),
+            '-Telefono: ' . $valor($servicio['telefono'] ?? ''),
+            '-Tipo de servicio: ' . $valor($servicio['tipo_servicio'] ?? ''),
+            '-Ciudad de Origen: ' . $valor($servicio['ciudad_origen'] ?? ''),
+            '-Direccion de Origen: ' . $valor($servicio['direccion_origen'] ?? ''),
+        ];
+        foreach (array_values($paradas) as $indice => $parada) {
+            $lineas[] = '-Parada ' . ($indice + 1) . ': '
+                . implode(' - ', array_filter([$valor($parada['ciudad'] ?? ''), $valor($parada['direccion'] ?? '')], 'strlen'));
+        }
+        $lineas = array_merge($lineas, [
+            '-Ciudad de Destino: ' . $valor($servicio['ciudad_destino'] ?? ''),
+            '-Direccion de Destino: ' . $valor($servicio['direccion_destino'] ?? ''),
+            '-Fecha y Hora del Servicio: ' . $fechaHora,
+            '-Ticket: ' . $valor($servicio['ticket'] ?? ''),
+            '-Flete: ' . $valor($servicio['flete_legible'] ?? ''),
+            '',
+            '-Observaciones: ' . $valor($servicio['observaciones'] ?? ''),
+            '',
+            'Señor Conductor Recuerde.',
+            '',
+            '1) Comunicarse con el usuario para confirmar el servicio',
+            '2) Presentarse de 10 o 15 minutos antes del servicio',
+            '3) Reportar todas las novedades del servicio',
+            '4) Diligenciar la planilla de servicio',
+        ]);
+
+        return implode("\n", $lineas);
+    }
+
+    /**
+     * Número en formato internacional (solo dígitos). Los celulares colombianos
+     * de 10 dígitos reciben el indicativo 57. Devuelve null si no es válido.
+     */
+    public static function telefonoInternacional($telefono)
+    {
+        $digitos = preg_replace('/\D+/', '', (string) $telefono);
+        if (strlen($digitos) === 10 && $digitos[0] === '3') {
+            return '57' . $digitos;
+        }
+        if (strlen($digitos) >= 10 && strlen($digitos) <= 15) {
+            return $digitos;
+        }
+
+        return null;
+    }
+
+    public static function enlaceWhatsApp($telefono, $mensaje)
+    {
+        $numero = self::telefonoInternacional($telefono);
+
+        return $numero !== null ? 'https://wa.me/' . $numero . '?text=' . rawurlencode($mensaje) : null;
+    }
+
+    public static function enlaceLlamada($telefono)
+    {
+        $numero = self::telefonoInternacional($telefono);
+
+        return $numero !== null ? 'tel:+' . $numero : null;
     }
 
     public function obtenerTodos()
